@@ -384,6 +384,11 @@ Documentation checked September 19, 2026:
 
 Code and documentation are released under the [MIT License](LICENSE). NYC 311 and boundary data remain subject to the NYC Open Data terms of use.
 
+<!-- showcase:credit:start -->
+<!-- generated-by: github-showcase-skill v=1.0.0 std=ct-std-v1 -->
+<p align="center"><sub>README styled with <a href="https://github.com/CompleteTech-Skills/github-showcase-skill">github-showcase-skill</a> by CompleteTech LLC · <a href="https://github.com/CompleteTech-Skills/github-showcase-skill#quick-start">Get the skill</a></sub></p>
+<!-- showcase:credit:end -->
+
 <!-- showcase:footer:start -->
 <p align="center">
   <a href="https://www.complete.tech">
@@ -396,8 +401,3 @@ Code and documentation are released under the [MIT License](LICENSE). NYC 311 an
   Built by <a href="https://www.complete.tech">CompleteTech LLC</a> · Innovation at Every Integration
 </p>
 <!-- showcase:footer:end -->
-
-<!-- showcase:credit:start -->
-<!-- generated-by: github-showcase-skill v=1.0.0 std=ct-std-v1 -->
-<p align="center"><sub>README styled with <a href="https://github.com/CompleteTech-Skills/github-showcase-skill">github-showcase-skill</a> by CompleteTech LLC · <a href="https://github.com/CompleteTech-Skills/github-showcase-skill#quick-start">Get the skill</a></sub></p>
-<!-- showcase:credit:end -->
