@@ -1,12 +1,10 @@
 """Offline tests. All complaint records and JEV responses here are SYNTHETIC fixtures."""
 from __future__ import annotations
 
-import argparse
 import copy
 import csv
-import importlib.util
+import hashlib
 import json
-import math
 import sys
 import tempfile
 import unittest
@@ -86,12 +84,6 @@ class PipelineTests(unittest.TestCase):
             "--output", str(self.path / "download.csv"), "--page-size", "2", *extra,
         ])
 
-    def test_date_bounds_are_inclusive_exclusive(self):
-        text = dl.build_where(date(2026, 9, 1), date(2026, 9, 2), "QUEENS")
-        self.assertIn("created_date >= '2026-09-01T00:00:00'", text)
-        self.assertIn("created_date < '2026-09-02T00:00:00'", text)
-        self.assertIn("borough = 'QUEENS'", text)
-
     def test_invalid_date_range_and_archive(self):
         with self.assertRaises(ValueError):
             dl.build_where(date(2026, 9, 2), date(2026, 9, 1))
@@ -101,21 +93,24 @@ class PipelineTests(unittest.TestCase):
     def test_sql_escaping(self):
         self.assertEqual(dl.sql_text("a'b"), "'a''b'")
 
-    def test_pagination_has_tie_breaker(self):
-        text = dl.cursor_where("BASE", ("2026-09-01T12:00:00.000", "2"))
-        self.assertIn("unique_key > '2'", text)
-        self.assertIn("created_date =", text)
-
     def test_download_pagination_and_hash(self):
         rows = rows_fixture()[:3]
         with patch.object(dl, "get_rows", side_effect=[[{"total": "3"}], rows[:2], rows[2:]]) as get:
-            args = self.download_args()
+            args = self.download_args("--borough", "MANHATTAN")
             metadata = dl.download(args, MagicMock())
+        count, first, second = [call.args[1] for call in get.call_args_list]
+        self.assertIn("created_date >= '2026-09-01T00:00:00'", count["$where"])
+        self.assertIn("created_date < '2026-09-02T00:00:00'", count["$where"])
+        self.assertIn("borough = 'MANHATTAN'", count["$where"])
+        self.assertEqual(first["$where"], count["$where"])
+        self.assertIn(count["$where"], second["$where"])
+        self.assertIn("created_date = '2026-09-01T12:00:00.000' AND unique_key > '2'", second["$where"])
         self.assertEqual(metadata["downloaded_rows"], 3)
         self.assertEqual(metadata["page_count"], 2)
-        self.assertEqual(metadata["sha256"], dl.sha256_file(args.output))
-        self.assertIn("unique_key > '2'", get.call_args_list[2].args[1]["$where"])
-        self.assertEqual(len(pd.read_csv(args.output)), 3)
+        self.assertEqual(metadata["sha256"], hashlib.sha256(args.output.read_bytes()).hexdigest())
+        self.assertEqual(json.loads(args.output.with_suffix(".csv.metadata.json").read_text()), metadata)
+        with args.output.open(newline="", encoding="utf-8") as output:
+            self.assertEqual([row["unique_key"] for row in csv.DictReader(output)], ["1", "2", "3"])
 
     def test_download_rejects_budget_before_fetching_rows(self):
         with patch.object(dl, "get_rows", return_value=[{"total": "10"}]) as get:
@@ -254,31 +249,21 @@ class PipelineTests(unittest.TestCase):
                 _, stats = hm.score_records(frame, self.args("--max-api-calls", "0"))
         self.assertEqual(stats["cached_states_before_run"], 2)
 
-    def test_http_request_shape_and_budget(self):
-        client = hm.JevClient("SYNTHETIC-TEST-KEY", max_calls=1, rps=20, max_attempts=3)
-        response = MagicMock(status_code=200)
-        response.json.return_value = response_fixture()
-        body = {"model": hm.DEFAULT_MODEL, "state": {"SYNTHETIC": "TEST"}, "questions": hm.QUESTIONS}
-        try:
-            with patch.object(client.session, "post", return_value=response) as post:
-                result = client.evaluate(body)
-                self.assertEqual(result["model"], hm.DEFAULT_MODEL)
-                self.assertEqual(post.call_args.kwargs["json"], body)
-                self.assertFalse(post.call_args.kwargs["allow_redirects"])
-                with self.assertRaisesRegex(RuntimeError, "max-api-calls"):
-                    client.evaluate(body)
-            self.assertEqual(client.calls, 1)
-        finally:
-            client.close()
-
-    def test_retry_is_bounded_and_counted(self):
+    def test_retry_preserves_request_shape_and_spends_the_call_budget(self):
         client = hm.JevClient("SYNTHETIC-TEST-KEY", max_calls=2, rps=20, max_attempts=3)
         error = MagicMock(status_code=429, headers={"Retry-After": "0"})
         success = MagicMock(status_code=200)
         success.json.return_value = response_fixture()
+        body = {"model": hm.DEFAULT_MODEL, "state": {"SYNTHETIC": "TEST"}, "questions": hm.QUESTIONS}
         try:
-            with patch.object(client.session, "post", side_effect=[error, success]), patch.object(hm.time, "sleep"):
-                client.evaluate({"SYNTHETIC": "TEST"})
+            with patch.object(client.session, "post", side_effect=[error, success, success]) as post, patch.object(hm.time, "sleep"):
+                self.assertEqual(client.evaluate(body), response_fixture())
+                with self.assertRaisesRegex(RuntimeError, "max-api-calls"):
+                    client.evaluate(body)
+                self.assertEqual(post.call_count, 2)
+                for call in post.call_args_list:
+                    self.assertEqual(call.kwargs["json"], body)
+                    self.assertFalse(call.kwargs["allow_redirects"])
             self.assertEqual(client.calls, 2)
         finally:
             client.close()
@@ -293,27 +278,28 @@ class PipelineTests(unittest.TestCase):
         finally:
             client.close()
 
-    def test_mean_severity_not_density_and_category_mass_conserved(self):
+    def test_grid_aggregates_scored_rows_and_filters_only_semantic_maps(self):
         frame, _ = hm.read_records(self.input)
         parsed = hm.parse_response(response_fixture())
         for key, value in parsed.items():
             frame[key] = value
+        frame.loc[0, "severity"] = 0.25
+        frame.loc[1, list(parsed)] = np.nan
         _, grid = hm.aggregate_grid(frame, 500, "jev")
-        self.assertEqual(grid.raw_count.sum(), len(frame))
-        self.assertTrue(np.allclose(grid.severity_mean, 0.625))
+        self.assertEqual(grid.raw_count.tolist(), [4, 4, 4])
+        self.assertEqual(grid.scored_count.tolist(), [3, 4, 4])
+        self.assertTrue(np.allclose(grid.severity_mean, [0.50, 0.625, 0.625]))
         cat_mass = grid[[f"category_mass_{c}" for c in hm.CATEGORIES]].sum(axis=1)
         self.assertTrue(np.allclose(cat_mass, grid.scored_count))
         self.assertTrue(grid.composite.between(0, 1).all())
-        self.assertTrue(grid.scored_fraction.eq(1).all())
-
-    def test_sparse_cells_suppressed_only_for_semantic_maps(self):
-        frame, _ = hm.read_records(self.input)
-        for key, value in hm.parse_response(response_fixture()).items():
-            frame[key] = value
-        _, grid = hm.aggregate_grid(frame, 500, "jev")
-        args = self.args("--min-count", "5")
-        self.assertEqual(len(hm.eligible_cells(grid, "severity_mean", args)), 0)
-        self.assertEqual(len(hm.eligible_cells(grid, "raw_count", args)), 3)
+        self.assertEqual(grid.scored_fraction.tolist(), [0.75, 1.0, 1.0])
+        cells = grid.cell_id.tolist()
+        for count, coverage in [("4", "0.75"), ("3", "1")]:
+            args = self.args("--min-count", count, "--min-coverage", coverage)
+            self.assertEqual(hm.eligible_cells(grid, "severity_mean", args).cell_id.tolist(), cells[1:])
+            self.assertEqual(hm.eligible_cells(grid, "raw_count", args).cell_id.tolist(), cells)
+        boundary = self.args("--min-count", "3", "--min-coverage", "0.75")
+        self.assertEqual(hm.eligible_cells(grid, "severity_mean", boundary).cell_id.tolist(), cells)
 
     def test_input_metadata_mismatch_stops(self):
         self.input.with_suffix(".csv.metadata.json").write_text(json.dumps({"sha256": "bad"}))
