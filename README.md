@@ -23,7 +23,7 @@ Python · TypeSafe JEV · NYC Open Data · Folium
 
 ---
 
-![NYC complaint-impact heatmap](results/2026-09-01/composite.png)
+![NYC complaint-impact heatmap](results/2026-09-01/composite.webp)
 
 Download a bounded slice of NYC 311 reports, evaluate complaint descriptions with JEV, and map the resulting signals on a projected geographic grid. The pipeline caches repeated descriptions, validates model responses, and produces interactive HTML maps and print-ready PNGs.
 
@@ -41,8 +41,8 @@ The live run excluded 205 reports with missing or invalid coordinates, completed
 
 <table>
 <tr>
-<td width="50%"><a href="results/2026-09-01/raw_count.png"><img src="results/2026-09-01/raw_count.png" alt="Reported complaint count" /></a><br/><strong>Reporting volume</strong><br/>Where mappable complaints were recorded.</td>
-<td width="50%"><a href="results/2026-09-01/severity_mean.png"><img src="results/2026-09-01/severity_mean.png" alt="JEV potential-impact severity" /></a><br/><strong>Potential-impact severity</strong><br/>Mean normalized position on the JEV rubric.</td>
+<td width="50%"><a href="results/2026-09-01/raw_count.png"><img src="results/2026-09-01/raw_count.webp" alt="Reported complaint count" /></a><br/><strong>Reporting volume</strong><br/>Where mappable complaints were recorded.</td>
+<td width="50%"><a href="results/2026-09-01/severity_mean.png"><img src="results/2026-09-01/severity_mean.webp" alt="JEV potential-impact severity" /></a><br/><strong>Potential-impact severity</strong><br/>Mean normalized position on the JEV rubric.</td>
 </tr>
 </table>
 
